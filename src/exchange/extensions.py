@@ -25,6 +25,9 @@ class Extension(StrEnum):
 
     # An order that trades all of its quantity at once, or none of it.
     FILL_OR_KILL = "fill_or_kill"
+    # A participant asking what has become of each of its orders, and the venue's
+    # reply.
+    ORDER_STATUS = "order_status"
 
 
 def load_enabled_extensions(path: Path) -> frozenset[Extension]:

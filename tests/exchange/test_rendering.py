@@ -9,17 +9,86 @@ from textwrap import dedent
 from exchange.rendering import (
     OrderLine,
     QueueAtPrice,
+    format_client_order_id,
+    format_price,
+    format_quantity,
     render_book,
+    render_order,
+    render_request_ids,
 )
 from helpers.participants import A, B
 from protocol.types import (
+    OrderState,
+    OrderType,
     Price,
+    Side,
 )
 
 # The tests are grouped in a class per function, and a function's class comes before
 # the classes of the functions that call it. A failure's header names its class, so
 # it says which function to look at; and with the order, the first failure is usually
 # the one to fix first. The classes hold nothing but the tests.
+
+
+class Test_format_price:
+    def test_a_price_is_drawn_in_euros_with_its_sign(self) -> None:
+        assert format_price(10150) == "101.50"
+        assert format_price(0) == "0.00"
+        assert format_price(-2500) == "-25.00"
+        assert format_price(-5) == "-0.05", (
+            "-5 hundredths of a euro is -0.05, not -1.95"
+        )
+
+
+class Test_format_quantity:
+    def test_a_quantity_is_drawn_in_megawatts_with_one_decimal(self) -> None:
+        assert format_quantity(15) == "1.5"
+        assert format_quantity(10) == "1.0", "a whole number of MW keeps its decimal"
+        assert format_quantity(5) == "0.5", "less than one MW keeps its leading zero"
+        assert format_quantity(0) == "0.0"
+
+
+class Test_format_client_order_id:
+    def test_a_client_order_id_escapes_invisible_bytes(self) -> None:
+        assert format_client_order_id(b"A-1") == "A-1"
+        assert format_client_order_id(b"A\x00\x07") == "A\\x00\\x07", (
+            "a NUL and a bell are not visible, so each is drawn as \\xNN"
+        )
+        assert format_client_order_id(b"A 1") == "A\\x201", (
+            "a space is escaped too, so an id never splits a line of the rendered state"
+        )
+        assert format_client_order_id(b"A\\x00") == "A\\x5cx00", (
+            "a backslash is escaped too, so an escape in the rendered state is never "
+            "the id's own text"
+        )
+
+
+class Test_render_order:
+    def test_an_order_is_drawn_on_one_line_with_every_number_named(self) -> None:
+        line = render_order(
+            exchange_order_id=1,
+            participant_id=A,
+            client_order_id=b"A-1",
+            side=Side.SELL,
+            order_type=OrderType.LIMIT,
+            price_e2=101,
+            total_e1=10,
+            filled_e1=4,
+            remaining_e1=6,
+            state=OrderState.OPEN,
+        )
+
+        assert line == (
+            "#1 (p1) A-1: SELL LIMIT price_e2=101 total_e1=10 filled_e1=4 "
+            "remaining_e1=6 OPEN\n"
+        )
+
+
+class Test_render_request_ids:
+    def test_request_ids_are_drawn_in_the_order_given(self) -> None:
+        assert render_request_ids(A, [16, 9]) == "p1: 16, 9\n", (
+            "sorting is the caller's job, so the renderer keeps 16 before 9"
+        )
 
 
 class Test_render_book:

@@ -19,6 +19,9 @@ dev = [
     # Not for the code: the course's maintainers run their own tests several at a time
     # with it.
     "pytest-xdist>=3.8,<4",
+    # A time limit for the tests that ask for one, test_framing.py's: a frame reader
+    # that never takes the frame it found would otherwise loop forever.
+    "pytest-timeout>=2.4,<3",
 ]
 
 [tool.uv]
@@ -35,7 +38,7 @@ testpaths = ["tests"]
 verbosity_assertions = 2
 # A test file that cannot be collected, say because it imports a student's file that
 # does not import yet, fails on its own: every other test still runs and reports.
-addopts = ["--continue-on-collection-errors"]
+addopts = ["--continue-on-collection-errors","--basetemp=.pytest_tmp"]
 
 [tool.ruff]
 line-length = 88

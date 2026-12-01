@@ -43,8 +43,9 @@ too, and the code says where.
 - `extensions.toml`: the optional parts of the homework you have switched on. Each
   week's description says how.
 
-Everything but the files you write in is ours, and a later week's package may replace
-it.
+Yours are the files you write in, `extensions.toml`, IntelliJ's settings in `.idea/` and
+its run configurations in `.run/`. Everything else is ours, and a later week's increment
+may replace it.
 
 ## In IntelliJ
 
@@ -98,8 +99,9 @@ A test that reaches a function you have not written yet shows as one line, under
 "waiting for your code"; `pytest --tb=short` shows its traceback instead.
 
 - **Build once.** The image holds Python and the tools, never your code, so a new
-  week's files need no rebuild. You build it yourself: there is nothing of ours to pull,
-  and no login.
+  week's code needs no new image. Build it again only when the Slack message that
+  announces the week says so, because that week changed the tools. You build it
+  yourself: there is nothing of ours to pull, and no login.
 - **`-v .:/work` lends the container your folder.** You edit with your own editor on
   your own machine; the container runs what you wrote.
 
@@ -144,9 +146,17 @@ Each lecture with homework comes as three zips, here L3's:
 - **The increment**, `homework-exchange-L03-increment.zip`: this week's homework, for
   the folder you already have. From that folder, `unzip -o
   path/to/homework-exchange-L03-increment.zip`; do not double-click it, which unpacks it
-  into a new folder instead. It never touches a file you wrote in during an earlier
-  week. Unzip each increment once, in order: unzip any you missed before this week's.
-  Unzipping one again overwrites that week's new files, your work in them included.
+  into a new folder instead. It never changes a file you wrote in during an earlier
+  week, your `extensions.toml`, or the IntelliJ settings and run configurations you
+  already have; a new program's run configuration comes in as a new file. It does
+  replace any file of ours that changed since last week's package, and any change you
+  made to such a file is lost. The Slack message that announces the week names those
+  files. It also says when to build the image again. In a terminal, run the `docker
+  build` line again; in IntelliJ or VS Code, rebuild the development container. Unzip
+  each increment once, in order: unzip any you missed before this week's. Unzipping
+  one again overwrites every file in it. That includes that week's new files, with
+  your work in them, and any file of ours that a later week has changed, which goes
+  back to its older version.
 - **The fresh package**, `homework-exchange-L03.zip`: the whole project, every earlier
   week filled in and this week's left for you. It is the reset button: unzip it
   somewhere new.

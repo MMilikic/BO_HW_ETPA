@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from protocol.types import (
     ClientOrderId,
+    Count,
     ExchangeOrderId,
     InstrumentId,
     Nanos,
@@ -20,6 +21,25 @@ from protocol.types import (
     Side,
     TradeId,
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class OrderAccepted:
+    """The venue took a new order.
+
+    `total_e1` is the order's total. `received_wall_clock_ns` is the command's, passed
+    through.
+    """
+
+    participant_id: ParticipantId
+    request_id: RequestId
+    client_order_id: ClientOrderId
+    exchange_order_id: ExchangeOrderId
+    instrument_id: InstrumentId
+    side: Side
+    price_e2: Price
+    total_e1: Quantity
+    received_wall_clock_ns: Nanos
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -129,6 +149,26 @@ class OrderModifiedLosingPriority:
     total_e1: Quantity
 
 
+@dataclass(frozen=True, kw_only=True)
+class CommandRejected:
+    """Becomes a RequestRejected on the wire."""
+
+    participant_id: ParticipantId
+    request_id: RequestId
+    client_order_id: ClientOrderId
+    instrument_id: InstrumentId
+    reason_code: ReasonCode
+
+
+@dataclass(frozen=True, kw_only=True)
+class CommandCompleted:
+    """Becomes a RequestComplete on the wire."""
+
+    participant_id: ParticipantId
+    request_id: RequestId
+    reply_count: Count
+
+
 Event = (
     OrderRested
     | Trade
@@ -136,4 +176,7 @@ Event = (
     | OrderCancelledInMatching
     | OrderModifiedRetainingPriority
     | OrderModifiedLosingPriority
+    | OrderAccepted
+    | CommandRejected
+    | CommandCompleted
 )
