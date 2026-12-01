@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""The venue: order entry, the feed and the journal, until Ctrl-C. It writes its
+journal and timings into run/, beside src/. Outside the course container, run it as
+`uv run bin/run_exchange`."""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+# It takes no arguments: --help says what it does, and anything else is refused, rather
+# than ignored while it runs.
+argparse.ArgumentParser(
+    description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+).parse_args()
+
+CODEBASE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(CODEBASE / "src"))
+
+# When it runs as root in a folder someone else owns, as under a plain `docker run`, it
+# first becomes the folder's owner, so that run/ stays theirs. It drops its other
+# groups, then sets the group, then the user: the one order in which each step is still
+# allowed.
+folder_owner = CODEBASE.stat()
+if os.geteuid() == 0 and folder_owner.st_uid != 0:
+    os.setgroups([])
+    os.setgid(folder_owner.st_gid)
+    os.setuid(folder_owner.st_uid)
+
+# The venue writes into the directory it starts in.
+RUN_DIRECTORY = CODEBASE / "run"
+RUN_DIRECTORY.mkdir(exist_ok=True)
+os.chdir(RUN_DIRECTORY)
+
+from exchange.main import main  # noqa: E402
+
+main()

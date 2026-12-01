@@ -1,0 +1,15 @@
+# Tab completion for order_prompt.
+
+_order_prompt() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    local previous="${COMP_WORDS[COMP_CWORD-1]}"
+    case "$previous" in
+        -p|--participant|-i|--instrument)
+            # a number: nothing to offer
+            return
+            ;;
+    esac
+    local flags="-h --help -p --participant -i --instrument"
+    COMPREPLY=($(compgen -W "$flags" -- "$current"))
+}
+complete -F _order_prompt order_prompt
