@@ -1,8 +1,13 @@
 """The seam between the gateway and the network: bytes in, bytes out.
 
-Order entry is TCP: one connection per participant, a byte stream each way, delivered
-in order or not at all. So this file is about TCP: a queue per connection, short
-writes, a reader too slow, a careful close.
+Two kinds of transport, because the two paths are different things. Order entry is
+TCP: one connection per participant, a byte stream each way, delivered in order or
+not at all. The feed is UDP multicast: each datagram sent once, to every listener at
+the same moment, or lost. That is the reason venues publish market data over a
+transport that can lose it: if it were fanned out over TCP, someone would always hear
+it last. Most of this file is TCP's: a queue per connection, short writes, a reader
+too slow, a careful close. Multicast's `publish` is one send that reaches every
+listener at once and keeps nothing.
 
 The transport owns waiting. A cycle of the loop begins with `poll`, which waits up to
 the given time for something to happen on the network and reports what did, so the
@@ -12,15 +17,20 @@ is framing's job, and reading a frame the codec's.
 Simplified: the order-entry port listens on this machine only, because the clients run
 beside the venue in one container; a real gateway listens on its members' network,
 usually behind dedicated lines.
+A real feed handler is configured for each network it sends on. The feed's interface
+is the container's; on a machine without it the feed falls back to `lo`, where it is
+not guaranteed to arrive.
 And a client that closes its sending side is taken to have ended the connection.
 """
 
 import selectors
 import socket
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from exchange.publisher.outbound_messages import FeedChannel
 from protocol.types import Nanos
 
 ConnectionId = int
@@ -77,6 +87,12 @@ class OrderEntryTransport(Protocol):
         A Closed for it follows at the next poll, as for any other end of a
         connection.
         """
+        ...
+
+
+class FeedTransport(Protocol):
+    def publish(self, channel: FeedChannel, datagram: bytes) -> None:
+        """Send one datagram on the channel's multicast group."""
         ...
 
 
@@ -220,24 +236,15 @@ class TcpTransport:
 
     def _write_what_the_socket_takes(self, connection_id: ConnectionId) -> None:
         connection = self._connections_by_connection_id[connection_id]
-        chunk_size = 65_536
         while connection.queued_bytes:
-            chunk = memoryview(connection.queued_bytes)[:chunk_size]
-            chunk_len = len(chunk)
             try:
-                written_size_in_bytes = connection.socket.send(chunk)
+                written_size_in_bytes = connection.socket.send(connection.queued_bytes)
             except BlockingIOError:
                 return
             except OSError:
                 self._end(connection_id)
                 return
-            finally:
-                chunk.release()
-            if written_size_in_bytes == 0:
-                return
             del connection.queued_bytes[:written_size_in_bytes]
-            if written_size_in_bytes < chunk_len:
-                return
         if connection.is_closing() and not connection.has_sending_side_ended:
             try:
                 connection.socket.shutdown(socket.SHUT_WR)
@@ -266,3 +273,93 @@ class TcpTransport:
                 and now_monotonic_ns >= closing_until_monotonic_ns
             ):
                 self._end(connection_id)
+
+
+def feed_interface(
+    configured_interface: str, *, fallback_interface: str = "lo"
+) -> tuple[str, str | None]:
+    """`configured_interface` if this machine has it, else `fallback_interface`, with
+    the warning line to print (None when no fallback was needed). Raises OSError naming
+    both when this machine has neither."""
+    if _has_interface(configured_interface):
+        return configured_interface, None
+    if not _has_interface(fallback_interface):
+        raise OSError(
+            f"this machine has no network interface {configured_interface!r} for the "
+            f"feed, nor {fallback_interface!r} to fall back on"
+        )
+    fallback_warning = (
+        f"no {configured_interface} here, so the feed goes on {fallback_interface} "
+        f"instead, which reaches this machine only. The feed may then not behave as "
+        f"expected: run this program in the course container to be sure"
+    )
+    return fallback_interface, fallback_warning
+
+
+class MulticastTransport:
+    """The two feed channels over UDP multicast. Send-only.
+
+    Each channel is sent on the network interface it is given, such as `"eth0"`.
+    Raises OSError at construction for an interface this
+    machine does not have.
+    """
+
+    def __init__(
+        self,
+        *,
+        incremental_group: str,
+        incremental_port: int,
+        incremental_interface_name: str,
+        snapshot_group: str,
+        snapshot_port: int,
+        snapshot_interface_name: str,
+    ) -> None:
+        self._sockets_by_channel = {
+            FeedChannel.INCREMENTAL: _open_multicast_socket(incremental_interface_name),
+            FeedChannel.SNAPSHOT: _open_multicast_socket(snapshot_interface_name),
+        }
+        self._destinations_by_channel = {
+            FeedChannel.INCREMENTAL: (incremental_group, incremental_port),
+            FeedChannel.SNAPSHOT: (snapshot_group, snapshot_port),
+        }
+
+    def publish(self, channel: FeedChannel, datagram: bytes) -> None:
+        self._sockets_by_channel[channel].sendto(
+            datagram, self._destinations_by_channel[channel]
+        )
+
+
+def _open_multicast_socket(interface: str) -> socket.socket:
+    try:
+        interface_index = socket.if_nametoindex(interface)
+    except OSError as error:
+        raise OSError(
+            f"this machine has no network interface {interface!r} for the feed; the "
+            f"venue runs in the course container, where it is 'eth0'"
+        ) from error
+    multicast_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Left to the kernel, the feed goes out on whichever interface its routing table
+    # picks, and a listener that joined the group on another hears nothing, with no
+    # error anywhere. The option takes Linux's struct ip_mreqn.
+    unused_group = bytes(4)
+    any_local_address = bytes(4)
+    membership_request = struct.pack(
+        "@4s4si", unused_group, any_local_address, interface_index
+    )
+    multicast_socket.setsockopt(
+        socket.IPPROTO_IP, socket.IP_MULTICAST_IF, membership_request
+    )
+    # Deliver our own datagrams to listeners on this machine: the clients run beside
+    # the venue. On by default on Linux; set so that nothing depends on it.
+    multicast_socket.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+    # One hop: the feed never leaves this machine's network.
+    multicast_socket.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+    return multicast_socket
+
+
+def _has_interface(interface: str) -> bool:
+    try:
+        socket.if_nametoindex(interface)
+    except OSError:
+        return False
+    return True

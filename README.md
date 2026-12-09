@@ -68,6 +68,19 @@ Platform Settings, SDKs, add a Python SDK from disk, choose `/opt/venv/bin/pytho
 name it `homework-exchange`. Not the Python 3.14 that IntelliJ finds in
 `/usr/local/bin`, which has none of the tools.
 
+If saving a file formats it, but `dev_check` still finds its formatting wrong, IntelliJ is
+using its own formatter instead of ruff. Close IntelliJ, add these lines to
+`.idea/pyLspTools.xml`, inside its `<project>`, and open the project again:
+
+```xml
+  <component name="RuffConfiguration">
+    <option name="formatting" value="true" />
+    <option name="formatSortImports" value="true" />
+  </component>
+```
+
+IntelliJ 2026.3's settings page for this can be missing in a development container.
+
 ## In VS Code
 
 VS Code, which is free, with Microsoft's Dev Containers extension, opens this folder in

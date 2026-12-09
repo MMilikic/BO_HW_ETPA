@@ -25,6 +25,8 @@ from typing import Annotated, Any, get_args, get_origin, get_type_hints
 from protocol.messages import (
     WIRE_MESSAGES,
     ClientToVenueMessage,
+    FeedHeader,
+    FeedMessage,
     Message,
     OrderHeader,
     VenueToClientMessage,
@@ -39,6 +41,7 @@ from protocol.types import (
 
 HEADER_SIZE_IN_BYTES = 8
 _ORDER_HEADER_STRUCT = struct.Struct("<HBBI")
+_FEED_HEADER_STRUCT = struct.Struct("<B3xI")
 
 
 class ProtocolProblem(IntEnum):
@@ -106,6 +109,7 @@ def decode_order_frame(
 
     The header is checked here: its `length_in_bytes` must be the frame's, and its
     reserved `flags` must be 0.
+    Only order-entry messages: a feed message's type is UNKNOWN_MESSAGE_TYPE here.
     Where several checks would fail, the error returned is the first in this order:
     the frame's length, the type, the body, then the flags.
     """
@@ -137,6 +141,40 @@ def decode_order_frame(
     return header, message
 
 
+def encode_feed_datagram(sequence_number: int, message: FeedMessage) -> bytes:
+    """A whole market-data datagram: the header, then the body."""
+    header = FeedHeader(
+        message_type=message.message_type, sequence_number=sequence_number
+    )
+    return encode_feed_header(header) + encode(message)
+
+
+def decode_feed_datagram(
+    datagram: bytes,
+) -> tuple[FeedHeader, FeedMessage] | ProtocolError:
+    """The header and message in one datagram, or what is wrong with it.
+
+    Only market-data messages: an order-entry message's type is UNKNOWN_MESSAGE_TYPE
+    here.
+    """
+    if len(datagram) < HEADER_SIZE_IN_BYTES:
+        return ProtocolError(
+            message_type=None,
+            problem=ProtocolProblem.FRAME_LENGTH_OUT_OF_RANGE,
+        )
+    header = decode_feed_header(datagram[:HEADER_SIZE_IN_BYTES])
+    if header.message_type not in _FEED_MESSAGE_TYPES:
+        return ProtocolError(
+            message_type=header.message_type,
+            problem=ProtocolProblem.UNKNOWN_MESSAGE_TYPE,
+        )
+    message = decode(header.message_type, datagram[HEADER_SIZE_IN_BYTES:])
+    if isinstance(message, ProtocolError):
+        return message
+    assert isinstance(message, FeedMessage)
+    return header, message
+
+
 def encode_order_header(header: OrderHeader) -> bytes:
     return _ORDER_HEADER_STRUCT.pack(
         header.length_in_bytes,
@@ -159,6 +197,17 @@ def decode_order_header(header_bytes: bytes) -> OrderHeader:
         flags=flags,
         sequence_number=sequence_number,
     )
+
+
+def encode_feed_header(header: FeedHeader) -> bytes:
+    return _FEED_HEADER_STRUCT.pack(header.message_type, header.sequence_number)
+
+
+def decode_feed_header(header_bytes: bytes) -> FeedHeader:
+    """The header in `header_bytes`. `header_bytes` must be exactly
+    HEADER_SIZE_IN_BYTES long."""
+    message_type, sequence_number = _FEED_HEADER_STRUCT.unpack(header_bytes)
+    return FeedHeader(message_type=message_type, sequence_number=sequence_number)
 
 
 def member_classes(union: object) -> tuple[type[Any], ...]:
@@ -323,6 +372,9 @@ _WIRE_LAYOUTS_BY_MESSAGE_TYPE = {
 _ORDER_ENTRY_MESSAGE_TYPES = {
     message_class.message_type
     for message_class in member_classes(ClientToVenueMessage | VenueToClientMessage)
+}
+_FEED_MESSAGE_TYPES = {
+    message_class.message_type for message_class in member_classes(FeedMessage)
 }
 _LARGEST_ORDER_ENTRY_BODY_SIZE_IN_BYTES = max(
     _WIRE_LAYOUTS_BY_MESSAGE_TYPE[message_type]._struct.size

@@ -19,13 +19,18 @@ from protocol.codec import (
     ProtocolError,
     ProtocolProblem,
     decode,
+    decode_feed_datagram,
     decode_order_frame,
     encode,
+    encode_feed_datagram,
     encode_order_frame,
 )
 from protocol.messages import (
     WIRE_MESSAGES,
     CancelOrder,
+    Delta,
+    FeedHeader,
+    FeedHeartbeat,
     Fill,
     FrameRejected,
     Logon,
@@ -41,8 +46,12 @@ from protocol.messages import (
     OrderModified,
     OrderStatus,
     OrderStatusRequest,
+    PublicTrade,
     RequestComplete,
     RequestRejected,
+    SnapshotBegin,
+    SnapshotEnd,
+    SnapshotLevel,
 )
 from protocol.types import (
     NO_CLIENT_ORDER_ID,
@@ -76,6 +85,12 @@ BODY_SIZES_IN_BYTES_BY_MESSAGE_CLASS: dict[type[Any], int] = {
     RequestRejected: 42,
     OrderStatus: 70,
     RequestComplete: 8,
+    Delta: 17,
+    PublicTrade: 33,
+    FeedHeartbeat: 0,
+    SnapshotBegin: 12,
+    SnapshotLevel: 17,
+    SnapshotEnd: 4,
 }
 
 # Each offset, of NewOrder's side and of OrderModified's flag, is the sum of the sizes
@@ -373,6 +388,43 @@ class Test_decode_order_frame:
             message,
         )
 
+    def test_an_order_frame_carrying_a_feed_message_is_an_unknown_type(
+        self,
+    ) -> None:
+        feed_heartbeat_in_an_order_frame = (
+            bytes([0x08, 0x00])  # length 8: a FeedHeartbeat has no body
+            + bytes([0x17])  # message_type 23, FeedHeartbeat: a feed message
+            + bytes([0x00])  # flags, reserved
+            + bytes([0x01, 0x00, 0x00, 0x00])  # sequence_number 1
+        )
+
+        assert decode_order_frame(feed_heartbeat_in_an_order_frame) == ProtocolError(
+            message_type=23,
+            problem=ProtocolProblem.UNKNOWN_MESSAGE_TYPE,
+        )
+
+    def test_a_feed_message_in_an_order_frame_is_unknown_whatever_its_body(
+        self,
+    ) -> None:
+        """The bug is checking the body before the type. A feed message with a bad value
+        would then be a bad field value, on which the connection carries on, rather
+        than an unknown type, on which it hangs up."""
+        delta_with_a_bad_side = (
+            bytes([0x19, 0x00])  # length 25: the header and a 17-byte Delta body
+            + bytes([0x15])  # message_type 21, Delta: a feed message
+            + bytes([0x00])  # flags, reserved
+            + bytes([0x01, 0x00, 0x00, 0x00])  # sequence_number 1
+            + bytes([0x01, 0x00, 0x00, 0x00])  # instrument_id 1
+            + bytes([0x09])  # side 9: no such side
+            + bytes([0x64, 0, 0, 0, 0, 0, 0, 0])  # price_e2 100
+            + bytes([0x0A, 0x00, 0x00, 0x00])  # new_total_quantity_e1 10
+        )
+
+        assert decode_order_frame(delta_with_a_bad_side) == ProtocolError(
+            message_type=21,
+            problem=ProtocolProblem.UNKNOWN_MESSAGE_TYPE,
+        )
+
     def test_an_unknown_type_is_unknown_even_with_its_flags_set(self) -> None:
         unknown_type_with_flags = (
             bytes([0x08, 0x00])  # length 8: a header and no body
@@ -412,6 +464,38 @@ class Test_decode_order_frame:
 
     def test_fewer_bytes_than_a_header_are_out_of_range(self) -> None:
         assert decode_order_frame(bytes(7)) == ProtocolError(
+            message_type=None,
+            problem=ProtocolProblem.FRAME_LENGTH_OUT_OF_RANGE,
+        )
+
+
+class Test_decode_feed_datagram:
+    def test_a_feed_datagram_round_trips_with_its_header(self) -> None:
+        message = example_message(Delta)
+
+        datagram = encode_feed_datagram(sequence_number=9, message=message)
+
+        assert decode_feed_datagram(datagram) == (
+            FeedHeader(message_type=21, sequence_number=9),
+            message,
+        )
+
+    def test_a_datagram_carrying_an_order_entry_message_is_an_unknown_type(
+        self,
+    ) -> None:
+        heartbeat_in_a_datagram = (
+            bytes([0x03])  # message_type 3, Heartbeat: an order-entry message
+            + bytes(3)  # padding
+            + bytes([0x01, 0x00, 0x00, 0x00])  # sequence_number 1
+        )
+
+        assert decode_feed_datagram(heartbeat_in_a_datagram) == ProtocolError(
+            message_type=3,
+            problem=ProtocolProblem.UNKNOWN_MESSAGE_TYPE,
+        )
+
+    def test_fewer_bytes_than_a_header_are_out_of_range(self) -> None:
+        assert decode_feed_datagram(bytes(7)) == ProtocolError(
             message_type=None,
             problem=ProtocolProblem.FRAME_LENGTH_OUT_OF_RANGE,
         )

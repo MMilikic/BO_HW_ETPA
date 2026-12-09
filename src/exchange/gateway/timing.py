@@ -15,12 +15,14 @@ moments are read from a monotonic clock, which never goes backwards:
     matched      engine.handle returned                         match
     published    publisher.consume returned                     publish
     routed       its messages were handed to their sessions     route
+                 and the feed
     written      the cycle's output was handed to the sockets,  the rest of the cycle,
                  as much as they would take                     then the write
 
 The last interval is mostly not the write. What a frame causes is sent only with the
-cycle's output, so it waits while the cycle processes every later frame, up to the
-cap. That is the cost of writing once per cycle, not a slow socket.
+cycle's output, so it waits while the cycle processes every later frame, up to the cap,
+and does the time-based work. That is the cost of writing once per cycle, not a slow
+socket.
 
 Validation, the risk check and matching are one interval here, match, because the
 engine reads no clock and the gateway can only time what it calls.

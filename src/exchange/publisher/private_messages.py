@@ -4,6 +4,11 @@ Events become the private messages the venue sends over order entry, each in a
 `ParticipantMessage` that names the participant it goes to. Each message traces to one
 event. The replies to a status request are built from the engine's orders instead, in
 `status_replies.py`.
+
+The public trade is built from the same event by the feed. Neither it nor the
+`ChannelMessage` that carries it has a field for a participant, so keeping it anonymous
+does not depend on anyone remembering to leave a name off: there is nowhere to put
+one.
 """
 
 from typing import assert_never

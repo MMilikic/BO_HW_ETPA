@@ -30,9 +30,17 @@ CONFIG_TICK_SIZE_E2 = 50
 # test can leave one out.
 TOML_VENUE_WIDE = """\
 listen_port = 9000
+incremental_group = "239.1.1.1"
+incremental_port = 9001
+incremental_interface_name = "eth0"
+snapshot_group = "239.1.1.2"
+snapshot_port = 9002
+snapshot_interface_name = "eth0"
 max_inbound_frames_per_cycle = 64
 poll_timeout_ms = 10
 max_outbound_bytes_per_connection = 2_000_000
+snapshot_interval_ns = 1_000_000_000
+feed_heartbeat_interval_ns = 1_000_000_000
 """
 TOML_INSTRUMENT = """\
 [instrument]
@@ -364,6 +372,20 @@ class Test_make_gateway_config:
             ),
         }
 
+    def test_the_gateway_receives_each_channels_interface(self) -> None:
+        config = replace(
+            config_with(participants=(participant_config_for_a(),)),
+            incremental_interface_name="eth0",
+            snapshot_interface_name="eth1",
+        )
+
+        gateway_config = make_gateway_config(config)
+
+        assert (
+            gateway_config.incremental_interface_name,
+            gateway_config.snapshot_interface_name,
+        ) == ("eth0", "eth1")
+
     def test_the_gateway_receives_the_outbound_buffer_limit(self) -> None:
         config = replace(
             config_with(participants=(participant_config_for_a(),)),
@@ -434,9 +456,17 @@ def config_with(participants: tuple[ParticipantConfig, ...]) -> Config:
             lot_size_e1=1,
         ),
         listen_port=9000,
+        incremental_group="239.1.1.1",
+        incremental_port=9001,
+        incremental_interface_name="eth0",
+        snapshot_group="239.1.1.2",
+        snapshot_port=9002,
+        snapshot_interface_name="eth0",
         max_inbound_frames_per_cycle=64,
         poll_timeout_ms=10,
         max_outbound_bytes_per_connection=2_000_000,
+        snapshot_interval_ns=1_000_000_000,
+        feed_heartbeat_interval_ns=1_000_000_000,
     )
 
 

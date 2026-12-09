@@ -33,7 +33,7 @@ from exchange.config import Config, InstrumentConfig, ParticipantConfig
 from protocol.codec import Layout, ProtocolError
 
 MAGIC = b"EXJOURNL"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 # The record types are numbered from _LOWEST_RECORD_TYPE up, which no wire message
 # type reaches. Pairs rather than a dict literal: a dict would silently keep the second

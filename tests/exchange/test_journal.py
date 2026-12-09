@@ -99,7 +99,7 @@ class Test_JournalFile:
         config = json.loads(journal_file_bytes[JOURNAL_HEADER_SIZE_IN_BYTES:])
 
         assert magic == b"EXJOURNL"
-        assert format_version == bytes([0x01, 0x00])
+        assert format_version == bytes([0x02, 0x00])
         assert (
             config_length_in_bytes
             == len(journal_file_bytes) - JOURNAL_HEADER_SIZE_IN_BYTES
@@ -178,7 +178,7 @@ class Test_decode_journal_entries:
             }
         ).encode()
         header = (
-            b"EXJOURNL" + bytes([0x01, 0x00]) + len(config_json).to_bytes(4, "little")
+            b"EXJOURNL" + bytes([0x02, 0x00]) + len(config_json).to_bytes(4, "little")
         )
 
         entries = decode_journal_entries(header + config_json)
@@ -203,7 +203,7 @@ class Test_decode_journal_entries:
 
         assert entries == [
             JournalHeader(
-                format_version=1,
+                format_version=2,
                 config_length_in_bytes=start - JOURNAL_HEADER_SIZE_IN_BYTES,
                 config=CONFIG,
                 config_json=journal_file_bytes[JOURNAL_HEADER_SIZE_IN_BYTES:start],
@@ -244,14 +244,14 @@ class Test_decode_journal_entries:
         tmp_path: Path,
     ) -> None:
         journal_file_bytes = bytearray(journal_bytes(tmp_path, three_orders()))
-        journal_file_bytes[8:10] = bytes([0x02, 0x00])
+        journal_file_bytes[8:10] = bytes([0xFF, 0x00])
 
         entries = decode_journal_entries(bytes(journal_file_bytes))
 
         assert entries == [
             DamagedHeader(
                 offset=0,
-                problem="the journal is format version 2; this reads 1",
+                problem="the journal is format version 255; this reads 2",
                 undecoded_bytes=bytes(
                     journal_file_bytes[:JOURNAL_HEADER_SIZE_IN_BYTES]
                 ),
@@ -316,7 +316,7 @@ class Test_decode_journal_entries:
         config_json: bytes,
     ) -> None:
         header = (
-            b"EXJOURNL" + bytes([0x01, 0x00]) + len(config_json).to_bytes(4, "little")
+            b"EXJOURNL" + bytes([0x02, 0x00]) + len(config_json).to_bytes(4, "little")
         )
 
         entries = decode_journal_entries(header + config_json)

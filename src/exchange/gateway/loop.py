@@ -1,6 +1,6 @@
 """The gateway's loop, and the path every command takes.
 
-The venue runs as one loop in one thread. Each cycle has four stages, always in this
+The venue runs as one loop in one thread. Each cycle has five stages, always in this
 order and with nothing between them:
 
 1. queue the connections' input: hand what arrived to its connection, stamped by
@@ -9,7 +9,9 @@ order and with nothing between them:
    cap; a query is replied to there and then, and anything else that reaches the
    engine is made into a command
 3. remove the connections whose end has been processed
-4. write the connections' output: what the cycle queued for the participants
+4. process the time-based work: what falls due when nothing arrives, the feed's
+   heartbeats and snapshots
+5. write the connections' output: what the cycle queued for the participants
 
 Simplified: the loop sleeps in `poll` when it has nothing to do, and stamps a read's
 arrival once `poll` returns. A low-latency gateway busy-polls on a core of its own,
@@ -35,17 +37,20 @@ from exchange.gateway.transport import (
     Closed,
     Connected,
     ConnectionId,
+    FeedTransport,
     OrderEntryTransport,
     Received,
 )
 from exchange.journal import JournalFile, NullJournal
 from exchange.publisher.outbound_messages import (
+    ChannelMessage,
     OutboundMessage,
     ParticipantMessage,
 )
 from exchange.publisher.publisher import Publisher
 from exchange.publisher.status_replies import make_order_status_messages
 from protocol import messages
+from protocol.codec import encode_feed_datagram
 from protocol.types import (
     NO_CLIENT_ORDER_ID,
     Nanos,
@@ -67,6 +72,7 @@ class Gateway:
         publisher: Publisher,
         journal: JournalFile | NullJournal,
         order_entry_transport: OrderEntryTransport,
+        feed_transport: FeedTransport,
         timing_recorder: TimingRecorder,
         wall_clock_ns: Callable[[], Nanos],
         monotonic_ns: Callable[[], Nanos],
@@ -76,6 +82,7 @@ class Gateway:
         self._publisher = publisher
         self._journal = journal
         self._order_entry_transport = order_entry_transport
+        self._feed_transport = feed_transport
         self._timing_recorder = timing_recorder
         self._wall_clock_ns = wall_clock_ns
         self._monotonic_ns = monotonic_ns
@@ -100,6 +107,7 @@ class Gateway:
         self._queue_connection_input()
         self._process_queued_connection_input()
         self._remove_ended_connections()
+        self._process_time_based_work()
         self._write_connection_output()
 
     def _queue_connection_input(self) -> None:
@@ -134,7 +142,8 @@ class Gateway:
                 assert_never(transport_event)
 
     def _process_queued_connection_input(self) -> None:
-        # The cap bounds the cycle, so a burst cannot starve the output.
+        # The cap bounds the cycle, so a burst cannot starve the time-based work or the
+        # output.
         frame_count_left = self._config.max_inbound_frames_per_cycle
         while frame_count_left > 0:
             connection = self._take_next_connection_with_queued_input()
@@ -238,6 +247,10 @@ class Gateway:
             del self._connections_by_connection_id[connection_id]
             self._round_robin_connection_ids.remove(connection_id)
 
+    def _process_time_based_work(self) -> None:
+        for outbound_message in self._publisher.on_time(self._monotonic_ns()):
+            self._route(outbound_message)
+
     def _write_connection_output(self) -> None:
         self._order_entry_transport.flush()
         self._timing_recorder.record_written()
@@ -273,6 +286,12 @@ class Gateway:
         if isinstance(outbound_message, ParticipantMessage):
             session = self._sessions_by_participant_id[outbound_message.participant_id]
             session.send(outbound_message.message)
+        elif isinstance(outbound_message, ChannelMessage):
+            datagram = encode_feed_datagram(
+                sequence_number=outbound_message.sequence_number,
+                message=outbound_message.message,
+            )
+            self._feed_transport.publish(outbound_message.channel, datagram)
         else:
             assert_never(outbound_message)
 
@@ -286,7 +305,7 @@ def journal_handle_and_publish(
     stopwatch: Stopwatch | NullStopwatch,
 ) -> list[OutboundMessage]:
     """Journal, engine, publisher: what happens to every command.
-    Returns what the participants are to be sent.
+    Returns what the participants and the feed are to be sent.
 
     A caller that must not journal or time passes objects that do nothing.
     """

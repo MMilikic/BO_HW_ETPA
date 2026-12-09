@@ -12,6 +12,7 @@ import pytest
 from exchange import commands
 from exchange.gateway.transport import ConnectionId
 from exchange.journal import read_journal
+from exchange.publisher.outbound_messages import FeedChannel
 from helpers.assertions import assert_events, assert_ladder
 from helpers.clock import WALL_CLOCK_START_NS
 from helpers.commands import (
@@ -34,7 +35,9 @@ from helpers.participants import A, B, make_client_order_id
 from helpers.transport import FakeTransport
 from helpers.venue import (
     Venue,
+    decoded_datagrams,
     log_on,
+    messages_on,
     messages_to,
     start_venue,
     venue_book,
@@ -42,12 +45,14 @@ from helpers.venue import (
 from protocol.codec import encode_order_frame
 from protocol.messages import (
     CancelOrder,
+    FeedHeartbeat,
     Fill,
     LogonAccepted,
     MassCancel,
     ModifyOrder,
     NewOrder,
     OrderAccepted,
+    PublicTrade,
     Request,
     RequestRejected,
 )
@@ -58,6 +63,12 @@ from protocol.types import (
     Side,
 )
 
+# Heartbeats a test can reach before a snapshot is due.
+HEARTBEAT_INTERVAL_NS = 1_000
+QUICK_HEARTBEATS_CONFIG = replace(
+    CONFIG,
+    feed_heartbeat_interval_ns=HEARTBEAT_INTERVAL_NS,
+)
 WAIT_BEHIND_THE_CAP_NS = 1_000_000
 SEQUENCED_WALL_CLOCK_BEHIND_THE_CAP_NS = WALL_CLOCK_START_NS + WAIT_BEHIND_THE_CAP_NS
 
@@ -301,6 +312,43 @@ def test_a_trade_carries_the_time_it_was_sequenced_not_the_time_its_order_arrive
     )
 
 
+def test_the_public_trade_carries_the_time_its_trade_was_sequenced(
+    tmp_path: Path,
+) -> None:
+    venue = start_venue(tmp_path, replace(CONFIG, max_inbound_frames_per_cycle=1))
+    a_connection_id = log_on(venue, A)
+    b_connection_id = log_on(venue, B)
+    venue.transport.receive(a_connection_id, sell_frame(1))
+    venue.transport.receive(
+        b_connection_id,
+        new_order_frame(
+            sequence_number=1,
+            side=Side.BUY,
+            price_e2=101,
+            quantity_e1=10,
+            request_id=1,
+            client_order_id="B-1",
+        ),
+    )
+
+    venue.gateway.run_cycle()
+    venue.clock.advance(WAIT_BEHIND_THE_CAP_NS)
+    venue.gateway.run_cycle()
+
+    public_trades = [
+        message
+        for message in messages_on(venue, FeedChannel.INCREMENTAL)
+        if isinstance(message, PublicTrade)
+    ]
+    assert [trade.trade_wall_clock_ns for trade in public_trades] == [
+        WALL_CLOCK_START_NS + WAIT_BEHIND_THE_CAP_NS
+    ], (
+        "the buy waited a cycle behind the cap, a millisecond, and the public trade "
+        "carries the time it was sequenced, as the two fills do; your incremental "
+        "channel's publish builds it from the trade"
+    )
+
+
 def test_a_trade_carries_the_wall_clock_as_read_even_when_it_steps_back(
     tmp_path: Path,
 ) -> None:
@@ -412,6 +460,43 @@ def test_a_connection_is_removed_only_once_its_end_has_been_processed(
         "second; only then was the old connection removed and its session freed. "
         "If the connection were removed while its end still waited, the session "
         "would stay bound for good"
+    )
+
+
+def test_a_cycle_with_no_traffic_still_does_the_time_based_work(
+    tmp_path: Path,
+) -> None:
+    venue = start_venue(tmp_path, QUICK_HEARTBEATS_CONFIG)
+
+    venue.clock.advance(2 * HEARTBEAT_INTERVAL_NS)
+    venue.gateway.run_cycle()
+
+    assert messages_on(venue, FeedChannel.INCREMENTAL)[-1:] == [FeedHeartbeat()], (
+        "a cycle with no traffic should still send the feed's heartbeat: on a quiet "
+        "feed it is a listener's only anchor. Your incremental channel's on_time "
+        "sends it"
+    )
+
+
+def test_the_time_based_work_comes_after_the_cycles_input_is_processed(
+    tmp_path: Path,
+) -> None:
+    venue = start_venue(tmp_path, QUICK_HEARTBEATS_CONFIG)
+    a_connection_id = log_on(venue, A)
+    venue.clock.advance(2 * HEARTBEAT_INTERVAL_NS)
+    venue.transport.receive(a_connection_id, sell_frame(1))
+
+    venue.gateway.run_cycle()
+
+    numbered_feed_messages = [
+        (type(message).__name__, header.sequence_number)
+        for header, message in decoded_datagrams(venue, FeedChannel.INCREMENTAL)
+    ]
+    assert numbered_feed_messages == [("Delta", 1), ("FeedHeartbeat", 2)], (
+        "the cycle's order goes out on the feed before the publisher is handed the "
+        "time, so the heartbeat that falls due in the same cycle carries the number "
+        "after the order's delta. Your incremental channel's on_time gives a "
+        "heartbeat the next number without taking it"
     )
 
 

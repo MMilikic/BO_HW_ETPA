@@ -9,11 +9,13 @@ from textwrap import dedent
 from exchange.rendering import (
     OrderLine,
     QueueAtPrice,
+    TotalAtPrice,
     format_client_order_id,
     format_price,
     format_quantity,
     render_book,
     render_order,
+    render_public_book,
     render_request_ids,
 )
 from helpers.participants import A, B
@@ -190,6 +192,24 @@ class Test_render_book:
             bids
               100: #1 (p1) 10
               99: #2 (p1) 10
+            """)
+
+
+class Test_render_public_book:
+    def test_the_public_book_draws_totals_under_its_own_legend(self) -> None:
+        bids = [TotalAtPrice(price_e2=100, total_quantity_e1=14)]
+        asks = [
+            TotalAtPrice(price_e2=101, total_quantity_e1=10),
+            TotalAtPrice(price_e2=102, total_quantity_e1=5),
+        ]
+
+        assert render_public_book(bids=bids, asks=asks) == dedent("""\
+            price_e2: total remaining_e1
+            asks
+              102: 5
+              101: 10
+            bids
+              100: 14
             """)
 
 

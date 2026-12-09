@@ -4,21 +4,35 @@ The order-entry tests use TCP on 127.0.0.1, which works everywhere. The two feed
 delivery tests need real multicast, and are skipped without it.
 """
 
+import os
+import random
 import socket
+import struct
 import time
 from collections.abc import Callable
+
+import pytest
 
 from exchange.gateway.transport import (
     LINGER_MS,
     Closed,
     Connected,
     ConnectionId,
+    MulticastTransport,
     Received,
     TcpTransport,
     TransportEvent,
+    feed_interface,
 )
+from exchange.publisher.outbound_messages import FeedChannel
 from helpers.clock import FakeClock
 from helpers.configs import CONFIG
+
+requires_multicast = pytest.mark.skipif(
+    not os.environ.get("HOMEWORK_MULTICAST"),
+    reason="real multicast is only guaranteed inside the course container "
+    "(HOMEWORK_MULTICAST is not set)",
+)
 
 # Long enough for bytes, or a reset, to cross this machine's loopback.
 SETTLE_SECONDS = 0.1
@@ -217,6 +231,105 @@ class Test_close:
         )
 
 
+class Test_publish:
+    @requires_multicast
+    def test_the_incremental_channel_reaches_its_group(self) -> None:
+        port = free_udp_port()
+        incremental_group, snapshot_group = two_fresh_groups()
+        incremental_socket = join(
+            incremental_group, port, interface=CONFIG.incremental_interface_name
+        )
+        transport = start_multicast_transport(
+            incremental_group=incremental_group,
+            snapshot_group=snapshot_group,
+            port=port,
+            snapshot_interface_name=CONFIG.snapshot_interface_name,
+        )
+
+        transport.publish(FeedChannel.INCREMENTAL, b"a delta")
+
+        assert receive_one(incremental_socket) == b"a delta", (
+            f"published to {incremental_group}:{port} on "
+            f"{CONFIG.incremental_interface_name}; multicast fails silently, so a "
+            f"listener hearing nothing usually means the two ends used different "
+            f"interfaces"
+        )
+
+    @requires_multicast
+    def test_the_snapshot_channel_reaches_its_group_and_not_the_incremental_one(
+        self,
+    ) -> None:
+        port = free_udp_port()
+        incremental_group, snapshot_group = two_fresh_groups()
+        incremental_socket = join(
+            incremental_group, port, interface=CONFIG.incremental_interface_name
+        )
+        # On 'lo', unlike the config: the container has one interface, so only with a
+        # second can the test tell the named interface apart from the kernel's default.
+        snapshot_socket = join(snapshot_group, port, interface="lo")
+        transport = start_multicast_transport(
+            incremental_group=incremental_group,
+            snapshot_group=snapshot_group,
+            port=port,
+            snapshot_interface_name="lo",
+        )
+
+        transport.publish(FeedChannel.SNAPSHOT, b"a snapshot")
+
+        assert receive_one(snapshot_socket) == b"a snapshot", (
+            f"published on the snapshot channel, to {snapshot_group}:{port} on 'lo'; "
+            "nothing arrived there, so the datagram left on another interface than "
+            "the channel's own"
+        )
+        incremental_socket.settimeout(SETTLE_SECONDS)
+        assert receive_one(incremental_socket) is None, (
+            "the snapshot datagram reached the incremental group too: the channels are "
+            "crossed"
+        )
+
+
+class Test_feed_interface:
+    def test_an_interface_that_this_machine_does_not_have_is_refused_at_once(
+        self,
+    ) -> None:
+        with pytest.raises(OSError, match="no network interface 'nosuchnic0'"):
+            MulticastTransport(
+                incremental_group="239.1.1.1",
+                incremental_port=9001,
+                incremental_interface_name="nosuchnic0",
+                snapshot_group="239.1.1.2",
+                snapshot_port=9002,
+                snapshot_interface_name="nosuchnic0",
+            )
+
+    def test_an_interface_that_this_machine_has_is_used_as_it_is(self) -> None:
+        assert "lo" in [name for _, name in socket.if_nameindex()], (
+            "this test needs the loopback interface 'lo', which every Linux machine has"
+        )
+
+        assert feed_interface("lo") == ("lo", None), (
+            "an interface this machine has is the one to use, with nothing to warn "
+            "about"
+        )
+
+    def test_without_the_configured_interface_the_feed_falls_back_to_lo_and_says_so(
+        self,
+    ) -> None:
+        assert feed_interface("no-such-interface") == (
+            "lo",
+            "no no-such-interface here, so the feed goes on lo instead, which "
+            "reaches this machine only. The feed may then not behave as "
+            "expected: run this program in the course container to be sure",
+        ), (
+            "without the configured interface the feed goes on the loopback one, which "
+            "reaches this machine only, and the warning says so"
+        )
+
+    def test_with_neither_interface_the_refusal_names_both(self) -> None:
+        with pytest.raises(OSError, match="'no-such-interface'.*'no-such-fallback'"):
+            feed_interface("no-such-interface", fallback_interface="no-such-fallback")
+
+
 def start_transport(
     *,
     max_outbound_bytes_per_connection: int = CONFIG.max_outbound_bytes_per_connection,
@@ -298,6 +411,14 @@ def is_sending_refused(client: socket.socket) -> bool:
     return False
 
 
+def receive_one(multicast_socket: socket.socket) -> bytes | None:
+    """One datagram, or None if none arrives before the listener's timeout."""
+    try:
+        return multicast_socket.recv(1_024)
+    except TimeoutError:
+        return None
+
+
 def read_until_closed_while_the_venue_runs(
     client: socket.socket, transport: TcpTransport
 ) -> bytes:
@@ -319,4 +440,54 @@ def read_until_closed_while_the_venue_runs(
     raise AssertionError(
         f"no end-of-stream after {GIVE_UP_SECONDS} seconds; received "
         f"{len(all_received_bytes)} bytes"
+    )
+
+
+def free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_socket:
+        probe_socket.bind(("", 0))
+        port: int = probe_socket.getsockname()[1]
+        return port
+
+
+def two_fresh_groups() -> tuple[str, str]:
+    """Two groups from the range for local use, fresh each run, so that two test runs
+    on one machine never hear each other."""
+    second_octet = random.randrange(256)
+    third_octet = random.randrange(256)
+    fourth_octet = random.randrange(1, 254)
+    prefix = f"239.{second_octet}.{third_octet}"
+    return f"{prefix}.{fourth_octet}", f"{prefix}.{fourth_octet + 1}"
+
+
+def join(group: str, port: int, *, interface: str) -> socket.socket:
+    """A listener for `group` on `interface`. Bound to the group's address, so it
+    hears that group only: bound to every address, it would hear every group any
+    socket on this machine had joined on that port."""
+    multicast_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    multicast_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    multicast_socket.bind((group, port))
+    interface_index = socket.if_nametoindex(interface)
+    membership = struct.pack(
+        "@4s4si", socket.inet_aton(group), bytes(4), interface_index
+    )
+    multicast_socket.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+    multicast_socket.settimeout(GIVE_UP_SECONDS)
+    return multicast_socket
+
+
+def start_multicast_transport(
+    *,
+    incremental_group: str,
+    snapshot_group: str,
+    port: int,
+    snapshot_interface_name: str,
+) -> MulticastTransport:
+    return MulticastTransport(
+        incremental_group=incremental_group,
+        incremental_port=port,
+        incremental_interface_name=CONFIG.incremental_interface_name,
+        snapshot_group=snapshot_group,
+        snapshot_port=port,
+        snapshot_interface_name=snapshot_interface_name,
     )

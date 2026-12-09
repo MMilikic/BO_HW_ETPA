@@ -6,20 +6,25 @@ from pathlib import Path
 from exchange.config import (
     Config,
     make_gateway_config,
+    make_publisher_config,
 )
 from exchange.engine.engine import Engine
 from exchange.gateway.loop import Gateway
 from exchange.gateway.timing import TimingRecorder
 from exchange.gateway.transport import ConnectionId
 from exchange.journal import JournalFile
+from exchange.publisher.outbound_messages import FeedChannel
 from exchange.publisher.publisher import Publisher
 from helpers.clock import FakeClock
 from helpers.configs import CONFIG
 from helpers.engine import make_engine
 from helpers.frames import decode_numbered_messages, logon_frame
 from helpers.transport import FakeTransport
+from protocol.codec import ProtocolError, decode_feed_datagram
 from protocol.messages import (
     ClientToVenueMessage,
+    FeedHeader,
+    FeedMessage,
     Message,
     VenueToClientMessage,
 )
@@ -47,15 +52,18 @@ def start_venue(
     transport: FakeTransport | None = None,
     clock: FakeClock | None = None,
 ) -> Venue:
-    """A venue with nothing connected. Its journal is written in `tmp_path`;
-    `transport`, if given, is its transport, and `clock` its clocks.
+    """A venue with nothing connected, and one cycle run, so the feed's heartbeat and
+    snapshot timers start at the clock's start. Its journal is written in `tmp_path`;
+    `transport`, if given, is both of its transports, and `clock` its clocks.
     """
     if clock is None:
         clock = FakeClock()
     if transport is None:
         transport = FakeTransport()
     engine = make_engine(config)
-    publisher = Publisher()
+    publisher = Publisher(
+        make_publisher_config(config),
+    )
     timing_recorder = TimingRecorder(clock.monotonic_ns)
     journal_path = tmp_path / "journal.bin"
     journal = JournalFile(journal_path, config)
@@ -65,10 +73,12 @@ def start_venue(
         publisher=publisher,
         journal=journal,
         order_entry_transport=transport,
+        feed_transport=transport,
         timing_recorder=timing_recorder,
         wall_clock_ns=clock.wall_clock_ns,
         monotonic_ns=clock.monotonic_ns,
     )
+    gateway.run_cycle()
     return Venue(
         gateway=gateway,
         transport=transport,
@@ -115,3 +125,21 @@ def numbered_messages_to(
     """Every message the venue has written to the connection, in order, each with its
     session sequence number."""
     return decode_numbered_messages(venue.transport.get_written_to(connection_id))
+
+
+def messages_on(venue: Venue, channel: FeedChannel) -> list[Message]:
+    """Every message the venue has published on the feed channel, in order."""
+    return [message for _, message in decoded_datagrams(venue, channel)]
+
+
+def decoded_datagrams(
+    venue: Venue, channel: FeedChannel
+) -> list[tuple[FeedHeader, FeedMessage]]:
+    """Each datagram on the feed channel, decoded. Raises if one does not decode: in a
+    test, the venue sent it."""
+    headers_and_messages = []
+    for datagram in venue.transport.get_published(channel):
+        header_and_message = decode_feed_datagram(datagram)
+        assert not isinstance(header_and_message, ProtocolError), header_and_message
+        headers_and_messages.append(header_and_message)
+    return headers_and_messages

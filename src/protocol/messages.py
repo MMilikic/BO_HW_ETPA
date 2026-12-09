@@ -6,17 +6,22 @@ enum that fixes its width. The two headers are the exception: their fields are p
 integers, packed by formats written out in the codec. The codec turns all of it into
 bytes; nothing here does.
 
-Order entry is TCP: a participant connects, logs on to its session, sends requests
-and hears back, and every frame starts with an `OrderHeader`.
+There are two paths. Order entry is TCP: a participant connects, logs on to its
+session, sends requests and hears back, and every frame starts with an `OrderHeader`.
 The session messages are unsequenced and carry no `request_id`: the participant sends
 Logon and Logout, and hears back LogonAccepted, LogonRejected and FrameRejected.
 Every request is sequenced and starts with a `request_id`: any non-zero
 number the participant has not used since the venue started, which need not increase.
 Every private message is sequenced too, and goes to one participant.
 
+Market data is UDP multicast, one message per datagram, each starting with a
+`FeedHeader`. It has two channels: the incremental channel carries every change to the
+book in order, and the snapshot channel repeats the whole book for a listener that
+joined late or lost its place.
+
 Every message has a fixed size. A reason is a numeric `ReasonCode`, never text. A list
-that a participant asked for is a sequence of fixed-size messages closed by a
-terminator.
+that a participant asked for, and the snapshot channel's book, are each a sequence of
+fixed-size messages closed by a terminator.
 """
 
 from dataclasses import dataclass
@@ -56,6 +61,19 @@ class OrderHeader:
     length_in_bytes: int
     message_type: int
     flags: int
+    sequence_number: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class FeedHeader:
+    """The 8 bytes in front of every market-data message.
+
+    A datagram arrives whole or not at all, so there is no length. Three bytes of
+    padding follow `message_type`; nothing reads them.
+    `sequence_number` is the channel's own.
+    """
+
+    message_type: int
     sequence_number: int
 
 
@@ -248,14 +266,16 @@ class OrderModified:
 class Fill:
     """This participant's side of one trade.
 
-    A trade produces two fills, one to each side, both carrying its `trade_id`.
+    A trade produces two fills, one to each side, both carrying the `trade_id` that
+    is also on the PublicTrade, so a participant can find its own trades in the
+    public feed.
     It replies to no request, so it carries no `request_id`. A fill whose
     `remaining_e1` is zero is the last message the venue sends about that order,
     other than a reply to a request that names it or asks for every order's status.
 
     `trade_wall_clock_ns` is when the venue matched the trade, by its wall clock: the
     moment the venue sequenced the request that caused the trade.
-    Both fills carry the same value.
+    Both fills and the PublicTrade carry the same value.
     The wall clock can step backwards, so a later
     trade may carry an earlier time; `trade_id` gives the order trades happened in.
     """
@@ -326,7 +346,88 @@ class RequestComplete:
 # Market data, incremental channel.
 
 
+@dataclass(frozen=True, kw_only=True)
+class Delta:
+    """One price level's new total, not the change to it.
+
+    Applying the same delta twice leaves the book right, which matters on a feed
+    that can duplicate packets. A total of 0 means the level is gone.
+    """
+
+    message_type: ClassVar[int] = 21
+    instrument_id: InstrumentId
+    side: Side
+    price_e2: Price
+    new_total_quantity_e1: Quantity
+
+
+@dataclass(frozen=True, kw_only=True)
+class PublicTrade:
+    """A trade, as everyone sees it: no participant, no order.
+
+    It changes no level by itself: the deltas after it do. A listener that also took
+    the quantity off its book would count the trade twice.
+    """
+
+    message_type: ClassVar[int] = 22
+    instrument_id: InstrumentId
+    trade_id: TradeId
+    price_e2: Price
+    quantity_e1: Quantity
+    aggressor_side: Side
+    trade_wall_clock_ns: Nanos
+
+
+@dataclass(frozen=True, kw_only=True)
+class FeedHeartbeat:
+    """The feed is alive. It goes out once an interval.
+
+    Its header carries the next sequence number the channel will use, without using
+    it up. So a listener that lost the last message of a burst learns of it from the
+    next heartbeat, and on a quiet feed the heartbeat is its only anchor for judging
+    whether a snapshot is current.
+    """
+
+    message_type: ClassVar[int] = 23
+
+
 # Market data, snapshot channel.
+
+
+@dataclass(frozen=True, kw_only=True)
+class SnapshotBegin:
+    """A snapshot of the book as it stood after incremental message `valid_as_of`.
+
+    `level_count` levels follow, then SnapshotEnd.
+    """
+
+    message_type: ClassVar[int] = 24
+    instrument_id: InstrumentId
+    valid_as_of: SequenceNumber
+    level_count: Count
+
+
+@dataclass(frozen=True, kw_only=True)
+class SnapshotLevel:
+    """One price level of the snapshot. The levels come bids first, then asks, each side
+    best price first.
+
+    `index` is the level's position in that order, counting from 1. The bids and the
+    asks share one count: with two bids and one ask, the bids are 1 and 2 and the ask
+    is 3. So the last level's `index` is the `level_count` its SnapshotBegin gave.
+    """
+
+    message_type: ClassVar[int] = 25
+    index: Count
+    side: Side
+    price_e2: Price
+    total_quantity_e1: Quantity
+
+
+@dataclass(frozen=True, kw_only=True)
+class SnapshotEnd:
+    message_type: ClassVar[int] = 26
+    instrument_id: InstrumentId
 
 
 WIRE_MESSAGES = (
@@ -347,6 +448,12 @@ WIRE_MESSAGES = (
     RequestRejected,
     OrderStatus,
     RequestComplete,
+    Delta,
+    PublicTrade,
+    FeedHeartbeat,
+    SnapshotBegin,
+    SnapshotLevel,
+    SnapshotEnd,
 )
 
 ClientToVenueSessionMessage = Logon | Logout
@@ -372,4 +479,8 @@ PrivateMessage = (
 
 VenueToClientMessage = VenueToClientSessionMessage | PrivateMessage
 
-Message = ClientToVenueMessage | VenueToClientMessage
+FeedMessage = (
+    Delta | PublicTrade | FeedHeartbeat | SnapshotBegin | SnapshotLevel | SnapshotEnd
+)
+
+Message = ClientToVenueMessage | VenueToClientMessage | FeedMessage

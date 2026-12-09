@@ -30,6 +30,7 @@ from protocol.types import (
 BOOK_LEGEND = (
     "price_e2: #exchange_order_id (p participant_id) remaining_e1, queue front first"
 )
+PUBLIC_BOOK_LEGEND = "price_e2: total remaining_e1"
 
 _FIRST_VISIBLE_BYTE = ord("!")
 _LAST_VISIBLE_BYTE = ord("~")
@@ -55,6 +56,14 @@ class QueueAtPrice:
     order_lines: tuple[OrderLine, ...]
 
 
+@dataclass(frozen=True, kw_only=True)
+class TotalAtPrice:
+    """One price in the publisher's book."""
+
+    price_e2: Price
+    total_quantity_e1: Quantity
+
+
 def render_book(bids: Sequence[QueueAtPrice], asks: Sequence[QueueAtPrice]) -> str:
     """The engine's book as a ladder, under its legend.
 
@@ -72,6 +81,21 @@ def render_book(bids: Sequence[QueueAtPrice], asks: Sequence[QueueAtPrice]) -> s
     bid_lines = [_render_queue_at_price(queue_at_price) for queue_at_price in bids]
     ask_lines = [_render_queue_at_price(queue_at_price) for queue_at_price in asks]
     return _ladder(BOOK_LEGEND, bid_lines=bid_lines, ask_lines=ask_lines)
+
+
+def render_public_book(
+    bids: Sequence[TotalAtPrice], asks: Sequence[TotalAtPrice]
+) -> str:
+    """The publisher's book: the same ladder as `render_book`, with totals."""
+    bid_lines = [_render_total_at_price(total_at_price) for total_at_price in bids]
+    ask_lines = [_render_total_at_price(total_at_price) for total_at_price in asks]
+    return _ladder(PUBLIC_BOOK_LEGEND, bid_lines=bid_lines, ask_lines=ask_lines)
+
+
+def render_value(name: str, value: int) -> str:
+    """One named value on a line of its own, `name: value`: a number, or a flag as
+    True or False."""
+    return f"{name}: {value}\n"
 
 
 def render_section(title: str, body: str) -> str:
@@ -164,3 +188,7 @@ def _render_queue_at_price(queue_at_price: QueueAtPrice) -> str:
         for order_line in queue_at_price.order_lines
     )
     return f"{queue_at_price.price_e2}: {rendered_orders}"
+
+
+def _render_total_at_price(total_at_price: TotalAtPrice) -> str:
+    return f"{total_at_price.price_e2}: {total_at_price.total_quantity_e1}"

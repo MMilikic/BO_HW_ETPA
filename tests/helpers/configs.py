@@ -10,6 +10,7 @@ from exchange.extensions import Extension
 from helpers.instruments import INSTRUMENT_ID
 from helpers.participants import A, B
 from protocol.types import (
+    Nanos,
     Price,
     Quantity,
 )
@@ -38,14 +39,24 @@ CONFIG = Config(
         lot_size_e1=1,
     ),
     listen_port=9000,
+    incremental_group="239.1.1.1",
+    incremental_port=9001,
+    incremental_interface_name="eth0",
+    snapshot_group="239.1.1.2",
+    snapshot_port=9002,
+    snapshot_interface_name="eth0",
     max_inbound_frames_per_cycle=64,
     poll_timeout_ms=10,
     max_outbound_bytes_per_connection=2_000_000,
+    snapshot_interval_ns=1_000_000_000,
+    feed_heartbeat_interval_ns=1_000_000_000,
 )
 
 CONFIG_WITH_ORDER_STATUS = replace(
     CONFIG, enabled_extensions=frozenset({Extension.ORDER_STATUS})
 )
+
+LONGER_THAN_ANY_TEST_NS: Nanos = 1_000_000_000
 
 
 def config_with_tick_and_lot(*, tick_size_e2: Price, lot_size_e1: Quantity) -> Config:

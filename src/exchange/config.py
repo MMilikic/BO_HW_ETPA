@@ -5,10 +5,11 @@ settings, and one block per participant, like the form a venue fills in when it 
 a firm. `load_config` reads it. One value is not in it: the extensions the student
 enabled. Those are in `extensions.toml`, and `main()` adds them.
 
-No component receives the whole `Config`. `make_engine_config` and
-`make_gateway_config` each project out only what one component needs, so the engine
-never sees a port and the gateway never sees the collar. The one exception is the
-journal, which writes the whole configuration into its header.
+No component receives the whole `Config`. `make_engine_config`,
+`make_gateway_config` and `make_publisher_config` each project out only what one
+component needs, so the engine never sees a port and the gateway never sees the
+collar. The one exception is the journal, which writes the whole configuration into
+its header.
 
 Everything here is fixed at startup and never reloaded.
 """
@@ -22,6 +23,7 @@ from typing import Any, get_args, get_origin, get_type_hints
 
 from protocol.types import (
     InstrumentId,
+    Nanos,
     ParticipantId,
     Price,
     Quantity,
@@ -78,9 +80,19 @@ class Config:
     participants: tuple[ParticipantConfig, ...]
     instrument: InstrumentConfig
     listen_port: int
+    incremental_group: str
+    incremental_port: int
+    # A name, not an address: a container's address is assigned when it starts, and
+    # the journal records this config.
+    incremental_interface_name: str
+    snapshot_group: str
+    snapshot_port: int
+    snapshot_interface_name: str
     max_inbound_frames_per_cycle: int
     poll_timeout_ms: int
     max_outbound_bytes_per_connection: int
+    snapshot_interval_ns: Nanos
+    feed_heartbeat_interval_ns: Nanos
     # Names, not the members of exchange.extensions, which compare equal to them. The
     # tools import whatever this module imports, so it does not import that module.
     enabled_extensions: frozenset[str] = frozenset()
@@ -103,6 +115,12 @@ class GatewayConfig:
     """The gateway's configuration. Only a participant listed here may log on."""
 
     listen_port: int
+    incremental_group: str
+    incremental_port: int
+    incremental_interface_name: str
+    snapshot_group: str
+    snapshot_port: int
+    snapshot_interface_name: str
     max_inbound_frames_per_cycle: int
     poll_timeout_ms: int
     max_outbound_bytes_per_connection: int
@@ -111,6 +129,13 @@ class GatewayConfig:
     # names none.
     instrument_id: InstrumentId
     enabled_extensions: frozenset[str]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PublisherConfig:
+    instrument_id: InstrumentId
+    snapshot_interval_ns: Nanos
+    feed_heartbeat_interval_ns: Nanos
 
 
 def load_config(path: Path) -> Config:
@@ -172,12 +197,26 @@ def make_gateway_config(config: Config) -> GatewayConfig:
         )
     return GatewayConfig(
         listen_port=config.listen_port,
+        incremental_group=config.incremental_group,
+        incremental_port=config.incremental_port,
+        incremental_interface_name=config.incremental_interface_name,
+        snapshot_group=config.snapshot_group,
+        snapshot_port=config.snapshot_port,
+        snapshot_interface_name=config.snapshot_interface_name,
         max_inbound_frames_per_cycle=config.max_inbound_frames_per_cycle,
         poll_timeout_ms=config.poll_timeout_ms,
         max_outbound_bytes_per_connection=config.max_outbound_bytes_per_connection,
         participants_by_participant_id=participants_by_participant_id,
         instrument_id=config.instrument.instrument_id,
         enabled_extensions=config.enabled_extensions,
+    )
+
+
+def make_publisher_config(config: Config) -> PublisherConfig:
+    return PublisherConfig(
+        instrument_id=config.instrument.instrument_id,
+        snapshot_interval_ns=config.snapshot_interval_ns,
+        feed_heartbeat_interval_ns=config.feed_heartbeat_interval_ns,
     )
 
 

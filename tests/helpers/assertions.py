@@ -8,9 +8,11 @@ from enum import Enum
 from protocol.types import NO_CLIENT_ORDER_ID, NO_REQUEST_ID
 
 
-def assert_ladder(actual: str, expected: str) -> None:
+def assert_ladder(actual: str, expected: str, *, causes: str | None = None) -> None:
     """Fail unless `actual`, from any `render_state()`, is exactly the ladder
-    `expected`. A failure shows the whole ladder with the differing lines marked.
+    `expected`. A failure shows the whole ladder with the differing lines marked, then
+    `causes`, if given: for a test about how several of the student's functions
+    combine, a sentence naming each and what it would have got wrong.
     """
     # Tells pytest to leave this frame out of a failure, so a student sees the
     # test's line and our message, not our code.
@@ -30,13 +32,19 @@ def assert_ladder(actual: str, expected: str) -> None:
     raise AssertionError(
         "the rendered state is not the expected ladder (- expected, + actual):\n"
         + "\n".join(differences)
+        + _causes_text(causes)
     )
 
 
-def assert_events(actual: Sequence[object], expected: Sequence[object]) -> None:
+def assert_events(
+    actual: Sequence[object],
+    expected: Sequence[object],
+    *,
+    causes: str | None = None,
+) -> None:
     """Fail unless the two lists are equal, item for item, in order: events,
     commands or wire messages. A failure shows both, the first difference marked
-    and its differing fields named.
+    and its differing fields named, then `causes`, as `assert_ladder` does.
     """
     __tracebackhide__ = True
     if list(actual) == list(expected):
@@ -47,7 +55,12 @@ def assert_events(actual: Sequence[object], expected: Sequence[object]) -> None:
         f"expected:\n{_numbered_lines(expected, first_differing_index)}\n"
         f"actual:\n{_numbered_lines(actual, first_differing_index)}"
         + _field_differences(actual, expected, first_differing_index)
+        + _causes_text(causes)
     )
+
+
+def _causes_text(causes: str | None) -> str:
+    return "" if causes is None else f"\n{causes}"
 
 
 def _first_differing_index(actual: Sequence[object], expected: Sequence[object]) -> int:

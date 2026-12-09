@@ -6,8 +6,8 @@ with Ctrl-C or `docker stop`: it finishes the cycle it is in, then writes out th
 timings and prints their summary. Each run overwrites the last run's journal and timings
 in the directory it was started in. A venue that cannot start says why in one line and
 exits with status 1, leaving the last run's journal as it was.
-It cannot start when its configuration or its extensions do not load, or when another
-program holds the order-entry port.
+It cannot start when its configuration or its extensions do not load, when there is no
+network interface for the feed, or when another program holds the order-entry port.
 """
 
 import signal
@@ -24,6 +24,7 @@ from exchange.config import (
     load_config,
     make_engine_config,
     make_gateway_config,
+    make_publisher_config,
 )
 from exchange.engine.engine import Engine
 from exchange.extensions import EXTENSIONS_PATH, load_enabled_extensions
@@ -34,7 +35,9 @@ from exchange.gateway.timing import (
     write_timing_records,
 )
 from exchange.gateway.transport import (
+    MulticastTransport,
     TcpTransport,
+    feed_interface,
 )
 from exchange.journal import JournalFile
 from exchange.publisher.publisher import Publisher
@@ -55,9 +58,11 @@ def main() -> None:
         )
         engine_config = make_engine_config(config)
         gateway_config = make_gateway_config(config)
+        publisher_config = make_publisher_config(config)
     except (ValueError, OSError) as error:
         _refuse_to_start(error)
     try:
+        feed_transport = _open_feed_transport(gateway_config)
         order_entry_transport = _open_order_entry_transport(gateway_config)
     except OSError as error:
         _refuse_to_start(error)
@@ -66,9 +71,12 @@ def main() -> None:
     gateway = Gateway(
         gateway_config,
         engine=Engine(engine_config),
-        publisher=Publisher(),
+        publisher=Publisher(
+            publisher_config,
+        ),
         journal=journal,
         order_entry_transport=order_entry_transport,
+        feed_transport=feed_transport,
         timing_recorder=timing_recorder,
         wall_clock_ns=time.time_ns,
         monotonic_ns=time.monotonic_ns,
@@ -89,6 +97,32 @@ def main() -> None:
     write_timing_records(timing_recorder.get_records(), _TIMINGS_PATH)
     print(timing_summary(timing_recorder.get_records()))
     print(f"\nJournal: {_JOURNAL_PATH.resolve()}\nTimings: {_TIMINGS_PATH.resolve()}")
+
+
+def _open_feed_transport(
+    gateway_config: GatewayConfig,
+) -> MulticastTransport:
+    """The feed, ready to send. On a machine without the configured feed interface, the
+    feed falls back to another, and this prints the warning saying so, once. Raises
+    OSError when it cannot be opened."""
+    incremental_interface_name, incremental_warning = feed_interface(
+        gateway_config.incremental_interface_name
+    )
+    snapshot_interface_name, snapshot_warning = feed_interface(
+        gateway_config.snapshot_interface_name
+    )
+    if incremental_warning is not None:
+        print(incremental_warning, flush=True)
+    if snapshot_warning is not None and snapshot_warning != incremental_warning:
+        print(snapshot_warning, flush=True)
+    return MulticastTransport(
+        incremental_group=gateway_config.incremental_group,
+        incremental_port=gateway_config.incremental_port,
+        incremental_interface_name=incremental_interface_name,
+        snapshot_group=gateway_config.snapshot_group,
+        snapshot_port=gateway_config.snapshot_port,
+        snapshot_interface_name=snapshot_interface_name,
+    )
 
 
 def _open_order_entry_transport(gateway_config: GatewayConfig) -> TcpTransport:

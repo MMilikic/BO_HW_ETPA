@@ -7,6 +7,7 @@ from exchange.gateway.transport import (
     Received,
     TransportEvent,
 )
+from exchange.publisher.outbound_messages import FeedChannel
 
 
 class FakeTransport:
@@ -34,6 +35,10 @@ class FakeTransport:
         self._stopped_reading_connection_ids: list[ConnectionId] = []
         self._unflushed_frames_by_connection_id: dict[ConnectionId, list[bytes]] = {}
         self._written_frames_by_connection_id: dict[ConnectionId, list[bytes]] = {}
+        self._datagrams_by_channel: dict[FeedChannel, list[bytes]] = {
+            FeedChannel.INCREMENTAL: [],
+            FeedChannel.SNAPSHOT: [],
+        }
 
     def connect(self) -> ConnectionId:
         """A participant opens a connection; returns its id."""
@@ -84,6 +89,9 @@ class FakeTransport:
     def get_written_to(self, connection_id: ConnectionId) -> list[bytes]:
         """Everything the venue wrote to the connection, one entry per send."""
         return list(self._written_frames_by_connection_id[connection_id])
+
+    def get_published(self, channel: FeedChannel) -> list[bytes]:
+        return list(self._datagrams_by_channel[channel])
 
     def get_last_poll_timeout_ms(self) -> int:
         """How long the venue's last poll would have waited; the fake never waits."""
@@ -139,6 +147,9 @@ class FakeTransport:
         self._unflushed_frames_by_connection_id[connection_id].clear()
         self._closed_connection_ids.append(connection_id)
         self._report_end(connection_id)
+
+    def publish(self, channel: FeedChannel, datagram: bytes) -> None:
+        self._datagrams_by_channel[channel].append(datagram)
 
     def _would_exceed_max_outbound_bytes(
         self, unflushed_frames: list[bytes], frame: bytes

@@ -1,8 +1,9 @@
 """What the tools know about the venue: its configuration, read from the file the venue
 runs with.
 
-What the tools need of it is in no message: where to connect, and the instrument's id
-and tick. A participant who gets one wrong fails with no message saying why.
+What the tools need of it is in no message: where to connect, the feed's groups,
+ports and interfaces, and the instrument's id and tick. A participant who gets one
+wrong fails with no message saying why.
 
 Simplified: a real venue's participants never see its configuration. They learn these
 values from the venue's published specification, a document per environment, and

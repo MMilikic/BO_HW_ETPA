@@ -10,6 +10,7 @@ from exchange.config import (
     load_config,
     make_engine_config,
     make_gateway_config,
+    make_publisher_config,
 )
 
 
@@ -18,3 +19,4 @@ def test_the_venue_starts_from_its_configuration_file() -> None:
 
     make_engine_config(config)
     make_gateway_config(config)
+    make_publisher_config(config)

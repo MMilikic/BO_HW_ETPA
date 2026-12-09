@@ -1,11 +1,12 @@
 """The scrolling pane of a full-screen program: the newest lines, under whatever the
 program holds in place above them.
 
-Folding is the full-screen programs' answer to noise. A line added as folded is kept
-and counted but left out of what the pane shows until the program asks for the folded
-lines too: folded, never discarded, and one key shows them. The pane keeps at most
-`max_lines`, so a program left running for hours holds a bounded amount. Folded lines
-go first when the pane is full.
+Folding is the full-screen programs' answer to noise. A line added as folded, such as
+a heartbeat, is kept and counted but left out of what the pane shows until the program
+asks for the folded lines too: folded, never discarded, and one key shows them. The pane
+keeps at most `max_lines`, so a program left running for hours holds a bounded amount.
+Folded lines go first when the pane is full, or an idle venue's heartbeats would push
+out every line worth seeing.
 
 A model: lines in, lines out. It knows nothing of the terminal; the program decides
 how many rows the pane gets.
