@@ -1,0 +1,20 @@
+# Tab completion for order_console.
+
+_order_console() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    local previous="${COMP_WORDS[COMP_CWORD-1]}"
+    case "$previous" in
+        -p|--participant|-i|--instrument)
+            # a number: nothing to offer
+            return
+            ;;
+        -s|--script)
+            # One per line, so that a file name with a space stays one name.
+            mapfile -t COMPREPLY < <(compgen -f -- "$current")
+            return
+            ;;
+    esac
+    local flags="-h --help -p --participant -i --instrument -s --script"
+    COMPREPLY=($(compgen -W "$flags" -- "$current"))
+}
+complete -o filenames -F _order_console order_console

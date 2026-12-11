@@ -1,0 +1,24 @@
+# Tab completion for print_journal.
+
+_print_journal() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    local previous="${COMP_WORDS[COMP_CWORD-1]}"
+    case "$previous" in
+        -p|--participant)
+            # a number: nothing to offer
+            return
+            ;;
+        --command)
+            local command_names="NewOrder CancelOrder ModifyOrder MassCancel"
+            COMPREPLY=($(compgen -W "$command_names" -- "$current"))
+            return
+            ;;
+    esac
+    if [[ "$current" == -* ]]; then
+        COMPREPLY=($(compgen -W "-h --help -p --participant --command -j --json --print-config" -- "$current"))
+    else
+        # One per line, so that a file name with a space stays one name.
+        mapfile -t COMPREPLY < <(compgen -f -- "$current")
+    fi
+}
+complete -o filenames -F _print_journal print_journal

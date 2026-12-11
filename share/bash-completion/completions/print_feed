@@ -1,0 +1,7 @@
+# Tab completion for print_feed.
+
+_print_feed() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    COMPREPLY=($(compgen -W "-h --help" -- "$current"))
+}
+complete -F _print_feed print_feed

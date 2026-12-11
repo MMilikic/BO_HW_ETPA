@@ -1,0 +1,7 @@
+# Tab completion for feed_console.
+
+_feed_console() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    COMPREPLY=($(compgen -W "-h --help" -- "$current"))
+}
+complete -F _feed_console feed_console

@@ -1,0 +1,7 @@
+# Tab completion for print_snapshot_channel.
+
+_print_snapshot_channel() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    COMPREPLY=($(compgen -W "-h --help" -- "$current"))
+}
+complete -F _print_snapshot_channel print_snapshot_channel

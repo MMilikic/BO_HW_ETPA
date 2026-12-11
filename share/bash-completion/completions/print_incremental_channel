@@ -1,0 +1,7 @@
+# Tab completion for print_incremental_channel.
+
+_print_incremental_channel() {
+    local current="${COMP_WORDS[COMP_CWORD]}"
+    COMPREPLY=($(compgen -W "-h --help" -- "$current"))
+}
+complete -F _print_incremental_channel print_incremental_channel

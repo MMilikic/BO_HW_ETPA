@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""The feed's snapshot channel, plain: one line per message, and each complete
+snapshot as a ladder. Outside the course container, run it as
+`uv run bin/print_snapshot_channel`."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from tools.print_snapshot_channel import main  # noqa: E402
+
+main()
