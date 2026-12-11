@@ -74,7 +74,6 @@ class PublicBook:
                 )
             )
         return changed_level
-        # TODO L3: implement this function
         # `_apply_event` applies one event, and `_get_changed_levels` compares one
         # side with its totals from before the events. Applying the events changes
         # each side's totals in place, so keep each side's totals from before in a
@@ -174,7 +173,6 @@ class PublicBook:
             if taken_off_e1 == 0:
                 return
             self._reduce(event.exchange_order_id, quantity_e1=taken_off_e1)
-        # TODO L3: implement this function
         # The book changes only through `_add`, `_reduce` and `_remove`, each named
         # for what happens to an order: it joins its level, shrinks, or leaves the
         # book. They keep the orders and the level totals in step, and raise for you

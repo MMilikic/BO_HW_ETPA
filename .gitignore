@@ -11,3 +11,9 @@ run/
 # Editor settings are personal; IntelliJ and VS Code write them into the folder.
 .idea/
 .vscode/
+/src/exchange/gateway/__init__.py
+/src/exchange/publisher/__init__.py
+/.Rhistory
+/src/exchange/tools/__init__.py
+/src/tools/library/__init__.py
+/src/tools/__init__.py

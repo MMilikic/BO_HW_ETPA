@@ -85,7 +85,6 @@ class IncrementalChannel:
                 )
             )
         return messages_
-        # TODO L3: implement this function
         # Every message goes out as a `ChannelMessage` on `FeedChannel.INCREMENTAL`,
         # and `_take_sequence_number` gives each its number. The instrument a Delta
         # carries is `self._instrument_id`.
